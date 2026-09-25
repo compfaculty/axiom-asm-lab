@@ -768,6 +768,27 @@ def main():
                     wrong_blocked[kid] = {'blocked': False, 'error': 'unexpected_pass'}
                 except Exception as exc:
                     wrong_blocked[kid] = {'blocked': True, 'error': str(exc)[:200]}
+                boundary = {}
+                for bname, bpath in (desc.get('out_boundary_candidates') or {}).items():
+                    bdir = kdir / f'boundary_{bname}'
+                    bdir.mkdir()
+                    try:
+                        if bname == 'overwrite':
+                            binary, _ = compile_one(
+                                f'{kid}_{bname}', Path(bpath), bdir, kernel_id=kid)
+                            child = run_child([str(binary), 'probe-out-tight'], timeout=10.0)
+                            ok = child['classification'] == 'memory_fault'
+                            boundary[bname] = {
+                                'blocked': ok,
+                                'classification': child['classification'],
+                            }
+                        else:
+                            build_and_verify(
+                                f'{kid}_{bname}', Path(bpath), bdir, kernel_id=kid)
+                            boundary[bname] = {
+                                'blocked': False, 'error': 'unexpected_pass'}
+                    except Exception as exc:
+                        boundary[bname] = {'blocked': True, 'error': str(exc)[:200]}
                 report_kernels[kid] = {
                     'baseline': desc['baseline_id'],
                     'candidate': cand_id,
@@ -775,8 +796,10 @@ def main():
                     'evidence_summary': str((kdir / 'evidence_summary.json').resolve()),
                     'measure_sizes': measure_sizes,
                     'wrong_blocked_timing': wrong_blocked[kid]['blocked'],
+                    'out_boundary_blocked': boundary,
                 }
-                print(f'{kid}: verify+smoke PASS; wrong_blocked={wrong_blocked[kid]["blocked"]}',
+                print(f'{kid}: verify+smoke PASS; wrong_blocked={wrong_blocked[kid]["blocked"]}'
+                      f'; boundary={boundary}',
                       flush=True)
             payload = {
                 'schema': 1,
@@ -785,7 +808,11 @@ def main():
                 'kernels': report_kernels,
                 'wrong_blocked': wrong_blocked,
                 'mandatory_speedup': False,
-                'all_ok': all(k['wrong_blocked_timing'] for k in report_kernels.values()),
+                'all_ok': all(
+                    k['wrong_blocked_timing']
+                    and all(b.get('blocked')
+                            for b in (k.get('out_boundary_blocked') or {}).values())
+                    for k in report_kernels.values()),
             }
             text = json.dumps(payload, indent=2) + '\n'
             if args.output:

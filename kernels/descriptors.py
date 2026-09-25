@@ -83,6 +83,10 @@ DESCRIPTORS: Dict[str, Descriptor] = {
         'baseline_source': ROOT / 'src' / 'map_filter_u64_ref.c',
         'asm_baseline': ROOT / 'asm' / 'map_filter_u64.s',
         'wrong_candidate': ROOT / 'candidates' / 'wrong_map_filter.s',
+        'out_boundary_candidates': {
+            'overwrite': ROOT / 'candidates' / 'map_filter_out_overwrite.s',
+            'underwrite': ROOT / 'candidates' / 'map_filter_out_underwrite.s',
+        },
         'oracle_cmd': 'map-filter-file',
         'protocol_sizes': MAP_PROTOCOL_SIZES,
         'element_bytes': 8,

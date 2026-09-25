@@ -30,14 +30,21 @@ static size_t expected(const uint64_t *in, size_t n, uint64_t *out) {
     return w;
 }
 
+static const uint64_t OUT_CANARY = UINT64_C(0xC0FFEEF00DC0FFEE);
+
 static int check(const uint64_t *in, size_t n, const char *label) {
-    uint64_t *got_buf = malloc((n ? n : 1) * sizeof(uint64_t));
-    uint64_t *want_buf = malloc((n ? n : 1) * sizeof(uint64_t));
+    size_t cap = n ? n : 1;
+    uint64_t *got_buf = malloc(cap * sizeof(uint64_t));
+    uint64_t *want_buf = malloc(cap * sizeof(uint64_t));
     if (!got_buf || !want_buf) { free(got_buf); free(want_buf); return 2; }
+    for (size_t i = 0; i < cap; ++i) got_buf[i] = OUT_CANARY;
     size_t got_n = map_filter_u64(in, n, got_buf);
     size_t want_n = expected(in, n, want_buf);
     int rc = 0;
-    if (got_n != want_n) {
+    if (got_n > n) {
+        fprintf(stderr, "FAIL %s n=%zu got_n=%zu exceeds capacity\n", label, n, got_n);
+        rc = 1;
+    } else if (got_n != want_n) {
         fprintf(stderr, "FAIL %s n=%zu got_n=%zu want_n=%zu\n", label, n, got_n, want_n);
         rc = 1;
     } else {
@@ -45,6 +52,18 @@ static int check(const uint64_t *in, size_t n, const char *label) {
             if (got_buf[i] != want_buf[i]) {
                 fprintf(stderr, "FAIL %s n=%zu i=%zu got=%" PRIu64 " want=%" PRIu64 "\n",
                         label, n, i, got_buf[i], want_buf[i]);
+                rc = 1;
+                break;
+            }
+        }
+    }
+    /* Detect underwrite: stores past the claimed return length into unused slots. */
+    if (!rc) {
+        for (size_t i = got_n; i < cap; ++i) {
+            if (got_buf[i] != OUT_CANARY) {
+                fprintf(stderr,
+                        "FAIL %s n=%zu underwrite at out[%zu] (claimed got_n=%zu)\n",
+                        label, n, i, got_n);
                 rc = 1;
                 break;
             }
@@ -136,6 +155,59 @@ static int probe(void) { return probe_modes(2); }
 static int probe_tight(void) { return probe_modes(1); }
 static int probe_head(void) { return probe_modes(0); }
 
+/* Output buffer tight against a PROT_NONE guard page (capacity == n).
+ * Overwrite past out[n] must fault. Correct kernels must still pass. */
+static int probe_out_tight(void) {
+    const size_t lens[] = {1, 3, 4, 7, 8, 16, 64};
+    for (size_t li = 0; li < sizeof(lens) / sizeof(lens[0]); ++li) {
+        size_t n = lens[li];
+        GuardedBuf gin; memset(&gin, 0, sizeof(gin));
+        GuardedBuf gout; memset(&gout, 0, sizeof(gout));
+        if (guarded_alloc(&gin, n, 2, 1) != 0) {
+            fprintf(stderr, "FAIL probe-out-tight input mmap n=%zu\n", n);
+            return 1;
+        }
+        /* place_mode 1: data ends at payload edge → next byte is guard page */
+        if (guarded_alloc(&gout, n, 1, 0) != 0) {
+            fprintf(stderr, "FAIL probe-out-tight output mmap n=%zu\n", n);
+            guarded_free(&gin);
+            return 1;
+        }
+        for (size_t i = 0; i < n; ++i) gout.data[i] = OUT_CANARY;
+        int abi_ok = 0;
+        size_t got_n = call_map_filter_abi_checked(gin.data, n, gout.data, &abi_ok);
+        if (!abi_ok) {
+            fprintf(stderr, "ABI_FAIL probe-out-tight n=%zu\n", n);
+            guarded_free(&gin); guarded_free(&gout);
+            return 3;
+        }
+        if (got_n > n) {
+            fprintf(stderr, "FAIL probe-out-tight n=%zu got_n=%zu\n", n, got_n);
+            guarded_free(&gin); guarded_free(&gout);
+            return 1;
+        }
+        uint64_t *want = calloc(n, sizeof(uint64_t));
+        if (!want) { guarded_free(&gin); guarded_free(&gout); return 2; }
+        size_t want_n = expected(gin.data, n, want);
+        int bad = (got_n != want_n);
+        for (size_t i = 0; !bad && i < got_n; ++i) if (gout.data[i] != want[i]) bad = 1;
+        for (size_t i = got_n; !bad && i < n; ++i) {
+            if (gout.data[i] != OUT_CANARY) {
+                fprintf(stderr, "FAIL probe-out-tight underwrite n=%zu i=%zu\n", n, i);
+                bad = 1;
+            }
+        }
+        free(want);
+        if (bad) {
+            fprintf(stderr, "FAIL probe-out-tight n=%zu\n", n);
+            guarded_free(&gin); guarded_free(&gout);
+            return 1;
+        }
+        guarded_free(&gin); guarded_free(&gout);
+    }
+    return 0;
+}
+
 static int verify(void) {
     uint64_t a[4096];
     if (check(NULL, 0, "empty")) return 1;
@@ -148,6 +220,8 @@ static int verify(void) {
     rc = probe_tight();
     if (rc) return rc;
     rc = probe();
+    if (rc) return rc;
+    rc = probe_out_tight();
     if (rc) return rc;
     puts("PASS");
     return 0;
@@ -244,6 +318,11 @@ int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "probe")) { int rc = probe(); if (!rc) puts("PASS"); return rc; }
     if (argc == 2 && !strcmp(argv[1], "probe-tight")) { int rc = probe_tight(); if (!rc) puts("PASS"); return rc; }
     if (argc == 2 && !strcmp(argv[1], "probe-head")) { int rc = probe_head(); if (!rc) puts("PASS"); return rc; }
+    if (argc == 2 && !strcmp(argv[1], "probe-out-tight")) {
+        int rc = probe_out_tight();
+        if (!rc) puts("PASS");
+        return rc;
+    }
     if (argc == 3 && !strcmp(argv[1], "map-filter-file")) return map_filter_file(argv[2]);
     if (argc == 5 && !strcmp(argv[1], "calibrate")) {
         char *e1, *e2, *e3;
@@ -262,7 +341,7 @@ int main(int argc, char **argv) {
         return bench_raw((size_t)n, (size_t)samples, iters);
     }
     fprintf(stderr,
-            "usage: harness_map_filter verify | probe* | map-filter-file PATH\n"
+            "usage: harness_map_filter verify | probe* | probe-out-tight | map-filter-file PATH\n"
             "       | calibrate N TARGET_NS MAX_ITERS | bench-raw N SAMPLES ITERATIONS\n");
     return 2;
 }

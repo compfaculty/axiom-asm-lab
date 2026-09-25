@@ -95,6 +95,35 @@ class NativeKernelPipelineTests(unittest.TestCase):
                     'wrong_find', ROOT / 'candidates' / 'wrong_find.s', Path(tmp),
                     kernel_id='find_u8')
 
+    def test_wrong_map_filter_fails(self):
+        from evaluate import build_and_verify
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(Exception):
+                build_and_verify(
+                    'wrong_mf', ROOT / 'candidates' / 'wrong_map_filter.s', Path(tmp),
+                    kernel_id='map_filter_u64')
+
+    def test_map_filter_out_overwrite_faults(self):
+        from lab import compile_one, run_child
+        with tempfile.TemporaryDirectory() as tmp:
+            binary, record = compile_one(
+                'mf_overwrite',
+                ROOT / 'candidates' / 'map_filter_out_overwrite.s',
+                Path(tmp),
+                kernel_id='map_filter_u64')
+            child = run_child([str(binary), 'probe-out-tight'], timeout=10.0)
+            self.assertEqual(child['classification'], 'memory_fault', child)
+
+    def test_map_filter_out_underwrite_fails_verify(self):
+        from evaluate import build_and_verify
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(Exception):
+                build_and_verify(
+                    'mf_under',
+                    ROOT / 'candidates' / 'map_filter_out_underwrite.s',
+                    Path(tmp),
+                    kernel_id='map_filter_u64')
+
 
 if __name__ == '__main__':
     unittest.main()
