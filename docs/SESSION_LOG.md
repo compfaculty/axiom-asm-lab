@@ -153,3 +153,11 @@ Append subsequent entries with date, task IDs, changes, commands/results, eviden
 - Historical T001–T012 evidence preserved; all T013–T018 pending.
 - Next task: T013 search resume authenticity.
 - Next command: implement T013 in search.py + tests/test_search_harden.py.
+
+## 2026-09-25 — T013–T015 review follow-up + native validation
+- Host: macOS 26.6.2 arm64, Python 3.14.7, Apple clang 21.0.0. Git `d631c54`.
+- T013 resume authenticity; T014 map_filter out bounds; T015 native timeout.
+- Commands: check_project 0; unittest 143 OK; doctor 0; verify 0; fault-matrix 7/7; kernel-eval 0 (boundary blocked); lang-check 0.
+- Evidence: evidence/T013.md, T014.md, T015.md. Status: T013–T015 done; current_milestone=M007.
+- Next task: T016 string literals.
+- Next command: implement Ty.STR / const_str parsing and escape semantics.

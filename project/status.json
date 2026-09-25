@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "current_milestone": "M006",
+  "current_milestone": "M007",
   "tasks": [
     {
       "id": "T001",
@@ -146,8 +146,8 @@
       "depends_on": [
         "T012"
       ],
-      "state": "pending",
-      "evidence": null,
+      "state": "done",
+      "evidence": "evidence/T013.md",
       "blocker": null
     },
     {
@@ -156,8 +156,8 @@
       "depends_on": [
         "T013"
       ],
-      "state": "pending",
-      "evidence": null,
+      "state": "done",
+      "evidence": "evidence/T014.md",
       "blocker": null
     },
     {
@@ -166,8 +166,8 @@
       "depends_on": [
         "T014"
       ],
-      "state": "pending",
-      "evidence": null,
+      "state": "done",
+      "evidence": "evidence/T015.md",
       "blocker": null
     },
     {
