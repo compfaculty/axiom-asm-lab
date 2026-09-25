@@ -1,6 +1,7 @@
-"""T009H: recovery, evidence revalidation, locks, incumbent, catalog retry."""
+"""T009H/T013: recovery, evidence revalidation, locks, incumbent, catalog retry."""
 from __future__ import annotations
 
+import hashlib
 import json
 import tempfile
 import threading
@@ -17,10 +18,43 @@ from search import (
     beats_incumbent,
     revalidate_persisted_rankings,
     validate_measurement_evidence,
+    validate_samples_jsonl,
 )
 from test_search_rank import make_report
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def _write_authenticated_report(tmpdir: Path, report: dict, *,
+                                baseline_blob: bytes = b'BASE',
+                                candidate_blob: bytes = b'CAND',
+                                candidate: str = 'cand') -> Path:
+    """Attach real binaries + samples.jsonl so validate_measurement_evidence passes."""
+    b_bin = tmpdir / 'clang_o3.bin'
+    c_bin = tmpdir / f'{candidate}.bin'
+    b_bin.write_bytes(baseline_blob)
+    c_bin.write_bytes(candidate_blob)
+    report['variants']['clang_o3']['binary_path'] = str(b_bin)
+    report['variants']['clang_o3']['binary_sha256'] = hashlib.sha256(baseline_blob).hexdigest()
+    report['variants'][candidate]['binary_path'] = str(c_bin)
+    report['variants'][candidate]['binary_sha256'] = hashlib.sha256(candidate_blob).hexdigest()
+    samples = tmpdir / 'samples.jsonl'
+    rows = []
+    for size, payload in report['variants'][candidate]['sizes'].items():
+        for row in payload['raw_samples']:
+            rows.append({
+                'size': int(size),
+                'variant': candidate,
+                'sample_index': row['sample_index'],
+                'ns_per_call': row['ns_per_call'],
+                'iterations': row['iterations'],
+                'elapsed_ns': row['elapsed_ns'],
+            })
+    samples.write_text(''.join(json.dumps(r) + '\n' for r in rows))
+    report['samples_jsonl'] = str(samples)
+    path = tmpdir / 'measurement.json'
+    path.write_text(json.dumps(report))
+    return path
 
 
 class IncumbentPolicyTests(unittest.TestCase):
@@ -96,12 +130,43 @@ class EvidenceRevalidationTests(unittest.TestCase):
 
     def test_missing_samples_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = Path(tmp)
             report = make_report('r1', 200, 100)
-            report.pop('samples_jsonl', None)
-            path = Path(tmp) / 'measurement.json'
+            path = _write_authenticated_report(tmpdir, report)
+            Path(report['samples_jsonl']).unlink()
+            report['samples_jsonl'] = str(tmpdir / 'gone.jsonl')
             path.write_text(json.dumps(report))
             with self.assertRaisesRegex(ValueError, 'samples'):
                 validate_measurement_evidence(path)
+
+    def test_missing_binary_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = Path(tmp)
+            report = make_report('r1', 200, 100)
+            path = _write_authenticated_report(tmpdir, report)
+            Path(report['variants']['cand']['binary_path']).unlink()
+            with self.assertRaisesRegex(ValueError, 'missing binary'):
+                validate_measurement_evidence(path)
+
+    def test_corrupted_samples_jsonl_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = Path(tmp)
+            report = make_report('r1', 200, 100)
+            path = _write_authenticated_report(tmpdir, report)
+            Path(report['samples_jsonl']).write_text('{not-json\n')
+            with self.assertRaisesRegex(ValueError, 'corrupted samples'):
+                validate_measurement_evidence(path)
+
+    def test_nonfinite_sample_row_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            samples = Path(tmp) / 'samples.jsonl'
+            samples.write_text(json.dumps({
+                'ns_per_call': float('nan'),
+                'iterations': 1,
+                'elapsed_ns': 1,
+            }) + '\n')
+            with self.assertRaisesRegex(ValueError, 'non-finite|invalid'):
+                validate_samples_jsonl(samples)
 
     def test_resume_rejects_corrupted_best_observed(self):
         def eval_fn(root, search_dir, proposal, index, state=None):
@@ -134,9 +199,33 @@ class EvidenceRevalidationTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'evidence revalidation|missing measurement'):
                 ctrl2.run(resume=True)
 
-    def test_synthetic_accepted_without_report_path_ok(self):
+    def test_accepted_without_report_path_rejected(self):
         state = {'accepted': {'candidate_id': 'x', 'score': 1.1}, 'best_observed': None}
-        revalidate_persisted_rankings(state)  # no paths -> no-op
+        revalidate_persisted_rankings(state)
+        self.assertIsNone(state['accepted'])
+        self.assertEqual(
+            state['accepted_cleared_on_revalidate']['reason'], 'missing_evidence_paths')
+
+    def test_revalidate_recomputes_best_observed_score(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = Path(tmp)
+            report = make_report('r1', 200, 100)  # 2x win
+            path = _write_authenticated_report(tmpdir, report)
+            state = {
+                'best_observed': {
+                    'candidate_id': 'cand',
+                    'score': 9.9,  # stale trust — must be recomputed
+                    'report': str(path),
+                    'session': {'report_path': str(path), 'decision': 'win', 'score': 9.9},
+                },
+                'accepted': None,
+            }
+            revalidate_persisted_rankings(state)
+            best = state['best_observed']
+            self.assertTrue(best.get('revalidated'))
+            self.assertNotEqual(best['score'], 9.9)
+            self.assertEqual(best['decision'], 'win')
+            self.assertGreater(best['score'], 1.05)
 
 
 class CatalogRetryTests(unittest.TestCase):
@@ -233,12 +322,43 @@ class PhaseInterruptTests(unittest.TestCase):
         def eval_fn(root, search_dir, proposal, index, state=None):
             calls['n'] += 1
             if calls['n'] == 1:
+                # Authenticated evidence so resume revalidation keeps the incumbent.
+                cand = 'keep'
+                ed = Path(search_dir) / 'incumbent_evidence'
+                ed.mkdir(parents=True, exist_ok=True)
+                report = make_report('keep', 200, 100, candidate=cand)
+                path = _write_authenticated_report(ed, report, candidate=cand)
+                ed2 = Path(search_dir) / 'incumbent_evidence_b'
+                ed2.mkdir(parents=True, exist_ok=True)
+                report_b = make_report('keep_b', 200, 100, candidate=cand)
+                path_b = _write_authenticated_report(
+                    ed2, report_b, candidate=cand,
+                    baseline_blob=b'BASE2', candidate_blob=b'CAND2')
+                session = {
+                    'decision': 'win',
+                    'score': 1.3,
+                    'promote_eligible': True,
+                    'report_path': str(path),
+                }
+                session_b = {
+                    'decision': 'win',
+                    'score': 1.25,
+                    'promote_eligible': True,
+                    'report_path': str(path_b),
+                }
                 return AttemptRecord(
-                    'first', proposal['candidate_id'], 'a' * 64, 'accepted',
+                    'first', cand, 'a' * 64, 'accepted',
                     detail={
                         'score': 1.3,
-                        'accepted': {'candidate_id': 'keep', 'score': 1.3},
-                        'session': {'decision': 'win', 'score': 1.3},
+                        'accepted': {
+                            'candidate_id': cand,
+                            'score': 1.3,
+                            'session_a': session,
+                            'session_b': session_b,
+                            'promotion': {'speed_claim': True},
+                        },
+                        'session': session,
+                        'report': str(path),
                     },
                 )
             if calls['n'] == 2:

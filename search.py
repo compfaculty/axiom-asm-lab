@@ -13,6 +13,7 @@ import fcntl
 import json
 import hashlib
 import inspect
+import math
 import os
 import signal
 import subprocess
@@ -215,6 +216,49 @@ def load_search_state(path: Path) -> Dict[str, Any]:
     return json.loads(path.read_text())
 
 
+def _validate_raw_sample_row(row: Any, *, ctx: str) -> None:
+    if not isinstance(row, dict):
+        raise ValueError(f'{ctx}: sample row must be an object')
+    ns = row.get('ns_per_call')
+    if not isinstance(ns, (int, float)) or not math.isfinite(ns) or ns <= 0:
+        raise ValueError(f'{ctx}: non-finite or invalid ns_per_call')
+    iters = row.get('iterations')
+    elapsed = row.get('elapsed_ns')
+    if iters is not None:
+        if type(iters) is not int or iters <= 0:
+            raise ValueError(f'{ctx}: invalid iterations')
+    if elapsed is not None:
+        if not isinstance(elapsed, (int, float)) or not math.isfinite(elapsed) or elapsed <= 0:
+            raise ValueError(f'{ctx}: invalid elapsed_ns')
+        if iters is not None and not math.isclose(
+                float(ns), float(elapsed) / iters, rel_tol=1e-5, abs_tol=0.001):
+            raise ValueError(f'{ctx}: raw timing counters disagree')
+
+
+def validate_samples_jsonl(samples_path: Path) -> int:
+    """Parse samples.jsonl; reject empty/corrupt/non-finite content. Returns row count."""
+    samples_path = Path(samples_path)
+    if not samples_path.is_file():
+        raise ValueError('missing samples.jsonl for measurement')
+    text = samples_path.read_text()
+    if not text.strip():
+        raise ValueError('empty samples.jsonl')
+    count = 0
+    for line_no, line in enumerate(text.splitlines(), 1):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f'corrupted samples.jsonl line {line_no}: {exc}') from exc
+        _validate_raw_sample_row(row, ctx=f'samples.jsonl:{line_no}')
+        count += 1
+    if count < 1:
+        raise ValueError('empty samples.jsonl')
+    return count
+
+
 def validate_measurement_evidence(report_path: Path, *, expect_samples: bool = True) -> Dict[str, Any]:
     """Authenticate an on-disk measurement report before reusing rankings."""
     report_path = Path(report_path)
@@ -234,40 +278,133 @@ def validate_measurement_evidence(report_path: Path, *, expect_samples: bool = T
             if not val or not isinstance(val, str):
                 raise ValueError(f'{name} missing {key}')
         binary = var.get('binary_path')
-        if binary:
-            bpath = Path(binary)
-            if bpath.is_file():
-                digest = hashlib.sha256(bpath.read_bytes()).hexdigest()
-                if digest != var.get('binary_sha256'):
-                    raise ValueError(f'{name} binary hash mismatch')
+        if not binary:
+            raise ValueError(f'{name} missing binary_path')
+        bpath = Path(binary)
+        if not bpath.is_file():
+            raise ValueError(f'{name} missing binary file: {bpath}')
+        digest = hashlib.sha256(bpath.read_bytes()).hexdigest()
+        if digest != var.get('binary_sha256'):
+            raise ValueError(f'{name} binary hash mismatch')
+        # Embedded raw samples (when present) must be structurally sound.
+        for size, payload in (var.get('sizes') or {}).items():
+            rows = payload.get('raw_samples')
+            if rows is None:
+                continue
+            if not isinstance(rows, list) or not rows:
+                raise ValueError(f'{name} size {size}: empty or invalid raw_samples')
+            for i, row in enumerate(rows):
+                _validate_raw_sample_row(row, ctx=f'{name}/{size}/raw_samples[{i}]')
     if expect_samples:
         samples = report.get('samples_jsonl')
-        if not samples or not Path(samples).is_file():
-            # Fall back to sibling samples.jsonl next to the report.
+        samples_path = Path(samples) if samples else None
+        if samples_path is None or not samples_path.is_file():
             sibling = report_path.parent / 'samples.jsonl'
-            if not sibling.is_file():
+            if sibling.is_file():
+                samples_path = sibling
+            else:
                 raise ValueError('missing samples.jsonl for measurement')
+        validate_samples_jsonl(samples_path)
     return report
 
 
+def _ranking_report_paths(entry: Dict[str, Any]) -> List[str]:
+    paths: List[str] = []
+    if entry.get('report'):
+        paths.append(str(entry['report']))
+    session = entry.get('session') or {}
+    if session.get('report_path'):
+        paths.append(str(session['report_path']))
+    for sk in ('session_a', 'session_b'):
+        sub = entry.get(sk) or {}
+        if sub.get('report_path'):
+            paths.append(str(sub['report_path']))
+    # Deduplicate while preserving order.
+    seen = set()
+    out: List[str] = []
+    for p in paths:
+        if p not in seen:
+            seen.add(p)
+            out.append(p)
+    return out
+
+
+def _recompute_session_from_report(report: Dict[str, Any], candidate_id: str,
+                                   bootstrap_seed: int = 1) -> Dict[str, Any]:
+    expected = list(report.get('measure_sizes') or PROTOCOL_SIZES)
+    # Prefer clang_o3 baseline; fall back to first non-candidate variant.
+    variants = report.get('variants') or {}
+    if 'clang_o3' in variants:
+        baseline = 'clang_o3'
+    else:
+        baseline = next(n for n in variants if n != candidate_id)
+    if candidate_id not in variants:
+        raise ValueError(f'candidate {candidate_id} missing from report variants')
+    session = rank_from_report(report, baseline, candidate_id, expected,
+                               bootstrap_seed=bootstrap_seed)
+    return session
+
+
 def revalidate_persisted_rankings(state: Dict[str, Any]) -> None:
-    """Validate stored measurement files before trusting best_observed / accepted."""
+    """Validate evidence and recompute ranking/confirmation before reuse."""
     for key in ('best_observed', 'accepted'):
         entry = state.get(key)
         if not entry or not isinstance(entry, dict):
             continue
-        paths: List[str] = []
-        if entry.get('report'):
-            paths.append(str(entry['report']))
-        session = entry.get('session') or {}
-        if session.get('report_path'):
-            paths.append(str(session['report_path']))
-        for sk in ('session_a', 'session_b'):
-            sub = entry.get(sk) or {}
-            if sub.get('report_path'):
-                paths.append(str(sub['report_path']))
+        paths = _ranking_report_paths(entry)
+        if not paths:
+            # Refuse to trust scores without evidence; clear rather than reuse.
+            state[key] = None
+            state[f'{key}_cleared_on_revalidate'] = {
+                'reason': 'missing_evidence_paths',
+                'candidate_id': entry.get('candidate_id'),
+            }
+            continue
+        reports: Dict[str, Dict[str, Any]] = {}
         for path in paths:
-            validate_measurement_evidence(Path(path), expect_samples=True)
+            reports[path] = validate_measurement_evidence(Path(path), expect_samples=True)
+
+        cand = entry.get('candidate_id')
+        if not cand:
+            raise ValueError(f'{key} missing candidate_id')
+
+        if key == 'best_observed':
+            primary = str(entry.get('report')
+                          or (entry.get('session') or {}).get('report_path')
+                          or paths[0])
+            session = _recompute_session_from_report(reports[primary], cand)
+            session['report_path'] = primary
+            entry['score'] = session.get('score')
+            entry['decision'] = session.get('decision')
+            entry['session'] = session
+            entry['report'] = primary
+            entry['revalidated'] = True
+        elif key == 'accepted':
+            sa = entry.get('session_a') or {}
+            sb = entry.get('session_b') or {}
+            path_a = sa.get('report_path') or entry.get('report')
+            path_b = sb.get('report_path')
+            if not path_a or not path_b:
+                raise ValueError(
+                    'accepted entry requires session_a and session_b report paths')
+            session_a = _recompute_session_from_report(reports[str(path_a)], cand)
+            session_a['report_path'] = str(path_a)
+            session_b = _recompute_session_from_report(reports[str(path_b)], cand,
+                                                      bootstrap_seed=2)
+            session_b['report_path'] = str(path_b)
+            promo = classify_promotion(session_a, session_b)
+            entry['session_a'] = session_a
+            entry['session_b'] = session_b
+            entry['promotion'] = promo
+            entry['score'] = session_a.get('score')
+            entry['revalidated'] = True
+            if not promo.get('speed_claim'):
+                # Do not trust a stale acceptance after recomputation fails.
+                state['accepted'] = None
+                state['accepted_cleared_on_revalidate'] = {
+                    'candidate_id': cand,
+                    'reason': promo.get('reason') or 'not_promoted',
+                }
 
 
 def session_identity_from_report(report: Dict[str, Any], baseline: str,
