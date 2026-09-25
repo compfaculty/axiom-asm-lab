@@ -1,47 +1,47 @@
 # Next Cursor implementation plan
 
 ## Current checkpoint
-The shared evaluator, catalog candidates (including NEON), paired ranking and independent confirmation exist. Previous native results reported no accepted winner; that is a valid outcome. Review of 0b03584 found that the winning confirmation path reused the primary session's samples.jsonl directory and would collide. The follow-up fixes isolate session output directories, preserve the confirmation memory cap, use actual remaining evaluation time, avoid retrying evaluators on internal TypeError, record malformed proposals, and reject resume after source/config changes.
+M001–M006 are complete (T001–T012, including T009R/T009H). Historical evidence under `evidence/` is retained. Do **not** reopen T009R→T012 as active work, and do **not** begin Stage 4 ownership/concurrency (M008) or general-purpose language expansion.
 
-Portable validation: 116 tests discovered, 111 passed, five native tests skipped. The new confirmation regression uses synthetic timings through the actual report writer. It tests orchestration, not native speed.
+Authorized sequence:
 
-## T009R — Validate review fixes first
-1. Pull this change and run the full test suite, verify, and fault-matrix on macOS arm64.
-2. Run catalog smoke search in a NEW directory. Existing states lack the new resume identity and are intentionally rejected; retain them as historical evidence.
-3. Run one full protocol catalog search and resume it with unchanged code, seed, provider and sampling configuration.
-4. Inspect primary/measurement.json and confirmation/measurement.json for any candidate eligible for confirmation. Each directory must contain its own samples.jsonl.
-5. Do not force a real candidate to win. The deterministic integration test covers successful confirmation if all native candidates lose.
-6. Record the current commit, host, toolchain, commands and reports; mark T009R done only after native checks pass.
+1. **T013–T015** — review follow-up (resume authenticity, map/filter output bounds, native runner timeout).
+2. **Native validation** on macOS arm64 for those fixes.
+3. **M007** — First standalone Axiom executable (T016–T018).
 
-Commands:
+## T013 — Search resume authenticity
+Reject missing binaries, corrupted raw samples, and accepted/best entries without complete evidence. Recompute ranking and confirmation decisions from validated reports before reuse. Add failure-injection tests.
+
+## T014 — Map/filter output boundaries
+Guard output buffers; add deliberate underwrite/overwrite fixtures; ensure negatives block timing.
+
+## T015 — Native language runner timeout
+Enforce a timeout and process-group cleanup in `language/native.py`; test a deliberately hanging template.
+
+## Native validation (after T013–T015 portable greens)
 
 ```sh
 python3 scripts/check_project.py
 python3 -m unittest discover -s tests -v
+python3 lab.py doctor
 python3 lab.py verify
 python3 lab.py fault-matrix
-python3 lab.py search --dir build/searches/review-smoke --smoke --provider catalog --max-proposals 2 --samples 3
-python3 lab.py search --dir build/searches/review-protocol --provider catalog --max-proposals 2 --samples 30 --seed 1
-python3 lab.py search --dir build/searches/review-protocol --resume --provider catalog --max-proposals 5 --samples 30 --seed 1
+python3 lab.py kernel-eval
+python3 lab.py lang-check
 ```
 
-## T009H — Harden recovery and evidence before expanding kernels
-- Persist active evaluation checkpoints and define conservative charging for abrupt termination. Current active-time accounting does not fully charge work lost to a controller crash.
-- Validate stored measurement files, executable hashes and accepted-candidate evidence before reusing persisted rankings. Source fingerprint checks do not authenticate all on-disk evidence.
-- Retry the original catalog entry when an interrupted attempt is explicitly retryable; do not silently skip it by advancing the proposal index.
-- Add an exclusive search-directory lock to prevent two controllers writing one state.
-- Preserve the incumbent unless a replacement satisfies a documented comparison policy; independently beating Clang is not proof of beating the incumbent.
-- Strengthen session identity to include concrete CPU identity and normalized compiler configuration for both variants.
+Record exact exit codes. Do not mark native gates passed without running them on the target Mac.
 
-Acceptance: interruption tests at compilation, sampling and confirmation; corrupted evidence rejected; concurrent controller rejected; unchanged resume works; failed confirmation preserves incumbent. Synthetic tests must remain separate from native measurement evidence.
+## M007 — First standalone Axiom executable
+- **T016:** string literals (UTF-8 + escapes), empty/Unicode tests, clear diagnostics.
+- **T017:** typed `print` with explicit `io` effect; program entry and exit-status semantics.
+- **T018:** AArch64 generation + link; `lang-build` / `lang-run`; `language/examples/hello.ax`.
 
-## T010 — Extend the real evaluation pipeline
-Introduce per-kernel descriptors for symbol, ABI, generators, oracle, verifier, baseline, sizes and distribution. Connect find_u8 first, then stable map/filter. Remove hard-coded sum routing only after each new kernel has native correctness and negative tests. Replace descriptive cache labels with actual controlled experiments and explicitly identified assumptions. Export compact, sanitized evidence summaries plus hashes of full raw reports.
+Acceptance: compiled hello prints exactly `Hello, world!\n` and exits 0; runs without Python or the repository; invalid programs produce diagnostics and no executable; sum/find/map examples remain passing.
 
-Acceptance: three kernel families evaluated through the same verification and paired measurement pipeline. Wrong results, bounds violations and ABI faults block timing. No speedup is required.
-
-## T011/T012 — Revalidate language lowering
-After T010 passes, connect the typed IR/template catalog to verified kernel identities. Keep the supported subset explicit. Add generated programs, return-size validation, and native execution isolation before expanding syntax or concurrency.
+## Deferred (do not start)
+- **M008 / Stage 4:** ownership, regions, scoped tasks, cancellation (`docs/ADR_STAGE4_DEFER.md`).
+- Online AI adapters, GPU, custom assembler, broad syntax beyond hello.
 
 ## Cursor working instructions
-Read AGENTS.md and this plan. Work in the order T009R → T009H → T010 → T011/T012. Preserve user changes and historical evidence. Add meaningful negative tests before declaring a gate complete. Do not mark all milestones done merely because unit tests pass. Native execution is required where specified; no fabricated speed claims or relaxed thresholds.
+Read AGENTS.md and this plan. Work T013 → T014 → T015 → native evidence → T016 → T017 → T018. Preserve user changes and historical evidence. Small reviewable commits. Native execution is required where specified; no fabricated results.

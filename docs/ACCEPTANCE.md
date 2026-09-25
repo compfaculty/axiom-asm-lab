@@ -20,6 +20,10 @@ Task states: pending, in_progress, blocked, done. A blocked task needs a reason 
 | M004 AI loop | offline proposal evaluates end-to-end; malformed and over-budget proposals rejected; resumed runs preserve provenance | offline replay and failure tests |
 | M005 portfolio | at least three distinct kernel contracts and correct baseline/candidate pairs; findings distinguish kernel-specific patterns | per-kernel correctness and reports |
 | M006 language | minimal source compiles and runs for sum/map/search; type/effect violations rejected; compiler results match contract oracles | language tests, disassembly, native comparisons |
+| Review T013–T015 | resume rejects missing/corrupt evidence and recomputes rankings; map/filter output underwrite/overwrite fixtures fail as intended; native language runner times out hanging children | unit tests + native commands on macOS arm64 |
+| M007 standalone | `hello.ax` builds to a Mach-O that prints exactly `Hello, world!\n` and exits 0 without Python or the repo; empty/Unicode/escape string tests pass; invalid programs diagnose and emit no executable; sum/find/map examples remain passing | lang-build/lang-run evidence, string tests, diagnostic tests |
+
+Review follow-up T013–T015 must complete (with native evidence where required) before M007 is claimed. M008 Stage 4 concurrency remains deferred.
 
 No speedup is required for milestone completion. A candidate needs the separate performance gate in BENCHMARK_PROTOCOL before being called faster. Failing to beat the baseline is a valid experimental outcome.
 

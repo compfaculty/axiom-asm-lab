@@ -1,12 +1,12 @@
 # Open this folder in Cursor
 
-**Current status:** M006 complete (T009R→T012). Stage 4/M007 deferred per [docs/ADR_STAGE4_DEFER.md](docs/ADR_STAGE4_DEFER.md). Follow [docs/NEXT_CURSOR_PLAN.md](docs/NEXT_CURSOR_PLAN.md) only for residual notes; the gate chain through language revalidation is closed.
+**Current status:** M006 complete (historical). Next work is review follow-up **T013 → T015**, then native validation on this Mac, then **M007** (first standalone Axiom executable). Stage 4 ownership/concurrency is deferred as **M008** — see [docs/ADR_STAGE4_DEFER.md](docs/ADR_STAGE4_DEFER.md). Follow [docs/NEXT_CURSOR_PLAN.md](docs/NEXT_CURSOR_PLAN.md).
 
 Extract the ZIP, then use **Open Folder** on `axiom-asm-lab` (the directory containing this file). The folder includes `.cursor/rules/axiom.mdc`, root `AGENTS.md`, source code, specs, a task ledger, and completion criteria.
 
 Paste this into Cursor Agent:
 
-> Read AGENTS.md and START_HERE.md, then the project specification, implementation plan, acceptance criteria, and project/status.json. Implement the first unblocked task and continue through the dependency chain. Follow the test/repair/retest workflow, record evidence, and update the session log. Preserve the long-term assembly-to-language objective. Do not label unexecuted native tests as passed. Start by inspecting the host and the existing bootstrap code; treat M001 as incomplete until native evidence exists.
+> Read AGENTS.md and START_HERE.md, then the project specification, implementation plan, acceptance criteria, and project/status.json. Implement the first unblocked pending task (T013) and continue through T015, then M007 (T016–T018). Follow the test/repair/retest workflow, record evidence, and update the session log. Do not begin Stage 4 / M008. Do not label unexecuted native tests as passed. Preserve historical evidence for completed tasks.
 
 ## Initial commands
 
@@ -22,7 +22,7 @@ python3 lab.py search --dir build/searches/run1 --provider catalog --max-proposa
 The last four require Apple Silicon macOS. Search without `--smoke` enforces the full measurement protocol (30 pairs, all objective sizes, confirmation when eligible). Time budgets count **active evaluation seconds** only.
 
 ## What is here now
-A shared build/verify/measure pipeline, paired Clang comparisons, catalog scalar/unrolled/NEON variants, search ranking and confirmation, guard-page and ABI checks, and a limited language template prototype. See NEXT_CURSOR_PLAN for concrete recovery/evidence work still outstanding.
+A shared build/verify/measure pipeline, paired Clang comparisons, catalog scalar/unrolled/NEON variants, search ranking and confirmation, guard-page and ABI checks, three-kernel portfolio, and a limited language template prototype. Review follow-up (resume authenticity, map/filter output bounds, native runner timeout) and the standalone hello executable are the next milestones.
 
 ## Document map
 - PROJECT_SPEC: goals, requirements, limits, success definition.

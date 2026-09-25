@@ -145,3 +145,11 @@ Append subsequent entries with date, task IDs, changes, commands/results, eviden
 - Next command: `python3 scripts/check_project.py`
 
 
+
+## 2026-09-26 — Plan reconciliation (docs only)
+- Reconciled NEXT_CURSOR_PLAN, IMPLEMENTATION_PLAN, ACCEPTANCE, START_HERE, status.json, ADR_STAGE4_DEFER, MILESTONES, SUBSET.
+- Sequence: T013–T015 review follow-up → native validation → M007 standalone executable (T016–T018).
+- Stage 4 ownership/concurrency deferred as M008 (not M007).
+- Historical T001–T012 evidence preserved; all T013–T018 pending.
+- Next task: T013 search resume authenticity.
+- Next command: implement T013 in search.py + tests/test_search_harden.py.

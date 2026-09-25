@@ -139,6 +139,66 @@
       "state": "done",
       "evidence": "evidence/T012.md",
       "blocker": null
+    },
+    {
+      "id": "T013",
+      "milestone": "M006",
+      "depends_on": [
+        "T012"
+      ],
+      "state": "pending",
+      "evidence": null,
+      "blocker": null
+    },
+    {
+      "id": "T014",
+      "milestone": "M006",
+      "depends_on": [
+        "T013"
+      ],
+      "state": "pending",
+      "evidence": null,
+      "blocker": null
+    },
+    {
+      "id": "T015",
+      "milestone": "M006",
+      "depends_on": [
+        "T014"
+      ],
+      "state": "pending",
+      "evidence": null,
+      "blocker": null
+    },
+    {
+      "id": "T016",
+      "milestone": "M007",
+      "depends_on": [
+        "T015"
+      ],
+      "state": "pending",
+      "evidence": null,
+      "blocker": null
+    },
+    {
+      "id": "T017",
+      "milestone": "M007",
+      "depends_on": [
+        "T016"
+      ],
+      "state": "pending",
+      "evidence": null,
+      "blocker": null
+    },
+    {
+      "id": "T018",
+      "milestone": "M007",
+      "depends_on": [
+        "T017"
+      ],
+      "state": "pending",
+      "evidence": null,
+      "blocker": null
     }
   ]
 }

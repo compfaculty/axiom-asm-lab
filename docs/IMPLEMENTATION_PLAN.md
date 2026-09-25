@@ -92,12 +92,9 @@ Acceptance: Mock search stops on each configured bound; interruption leaves reco
 
 Evidence: `evidence/T009.md`. Test flow: `docs/TEST_FLOW.md`.
 
-## Review follow-up: T009R and T009H
+## Review follow-up: T009R and T009H (historical)
 
-These are prerequisites for T010. See [NEXT_CURSOR_PLAN.md](NEXT_CURSOR_PLAN.md) for implementation details and exact native validation commands.
-
-- **T009R:** validate confirmation storage, budget propagation and resume identity fixes on the target Mac. Portable tests pass; native validation remains blocked in the review environment.
-- **T009H:** harden crash recovery, persisted evidence validation, incumbent replacement and concurrent controller handling. Require failure-injection tests and native smoke evidence.
+Prerequisites for T010; both are **done**. Evidence: `evidence/T009R.md`, `evidence/T009H.md`. Do not reopen as active work.
 
 ## T010 — Expand kernels and machine experiments
 
@@ -129,6 +126,70 @@ Acceptance: Source examples compile and run natively; generated cases match inte
 
 Evidence: `evidence/T012.md`. Test flow: `docs/TEST_FLOW.md`.
 
-## Deferred work
+## Review follow-up: T013–T015
 
-Online adapters, Rust baselines, GPU support, networking runtime, structured concurrency and a custom assembler require separate tasks after their prerequisites. Use LANGUAGE_ROADMAP for direction. Do not claim these delivered by a small kernel prototype.
+Required after M006 before M007. See [NEXT_CURSOR_PLAN.md](NEXT_CURSOR_PLAN.md).
+
+### T013 — Search resume authenticity
+
+Milestone: M006 (review). Dependencies: T012.
+
+Implementation: Reject missing binaries, corrupted raw samples, and accepted/best entries without complete evidence paths. Recompute ranking and confirmation decisions from validated reports before reuse.
+
+Acceptance: Failure-injection tests cover missing binary, corrupt samples.jsonl, and accepted-without-evidence; resume refuses stale trusted scores; unchanged valid resume still works.
+
+Evidence: `evidence/T013.md`.
+
+### T014 — Map/filter output boundaries
+
+Milestone: M006 (review). Dependencies: T013.
+
+Implementation: Guard output buffers; add deliberate underwrite and overwrite fixtures; wire into kernel-eval / fault paths so negatives never time.
+
+Acceptance: Underwrite and overwrite fixtures fail for intended reasons; correct map_filter still verifies.
+
+Evidence: `evidence/T014.md`.
+
+### T015 — Native language runner timeout
+
+Milestone: M006 (review). Dependencies: T014.
+
+Implementation: Timeout and process-group cleanup in `language/native.py`; deliberately hanging template test; clean tempdirs after kill.
+
+Acceptance: Hanging child is killed and reported as failure within the timeout; normal lang-check paths still pass.
+
+Evidence: `evidence/T015.md`.
+
+## T016 — String literals and UTF-8 semantics
+
+Milestone: M007. Dependencies: T015.
+
+Implementation: String type and literals with documented UTF-8 and escape semantics (`\n`, `\t`, `\\`, `\"`, `\u{…}`); empty string; clear diagnostics for invalid escapes/programs.
+
+Acceptance: Empty, Unicode, and escape cases have tests; invalid programs diagnose without emitting an executable.
+
+Evidence: `evidence/T016.md`.
+
+## T017 — Typed print, I/O effect, entry/exit
+
+Milestone: M007. Dependencies: T016.
+
+Implementation: Typed print with explicit supported `io` effect (keep `unsafe_io` / `write` rejected); program entry point and exit-status semantics (success → 0).
+
+Acceptance: Interpreter and typechecker accept print programs; unsupported effects still rejected; exit status documented and tested.
+
+Evidence: `evidence/T017.md`.
+
+## T018 — Standalone AArch64 executable
+
+Milestone: M007. Dependencies: T017.
+
+Implementation: AArch64 assembly generation and linking for macOS arm64; `lab.py lang-build` and `lang-run`; `language/examples/hello.ax`.
+
+Acceptance: Compiled hello prints exactly `Hello, world!\n` and exits 0; binary runs without Python or the repository present; sum/find/map examples remain passing.
+
+Evidence: `evidence/T018.md`.
+
+## Deferred work (M008+)
+
+Stage 4 ownership, regions, scoped tasks, and cancellation are **M008** and remain deferred (`docs/ADR_STAGE4_DEFER.md`). Online adapters, Rust baselines, GPU support, networking runtime, and a custom assembler require separate tasks after their prerequisites. Do not claim these delivered by the hello executable or the three-template subset.

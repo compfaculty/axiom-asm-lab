@@ -41,5 +41,8 @@ Lowering resolves symbols via `kernels.descriptors` so language templates stay a
 
 The IR interpreter remains the semantic oracle; native output must match it.
 
-## Stage 4+ (not in this subset)
-Ownership/regions as language features, scoped tasks, and cancellation require M007 / a separate ADR after M006 re-acceptance.
+## M007 standalone (after review T013–T015)
+Planned addition: string literals, typed `print` with explicit `io` effect, program entry/exit, and a linked Mach-O via `lang-build` / `lang-run`. See IMPLEMENTATION_PLAN T016–T018. Not yet the general-purpose language.
+
+## Stage 4+ / M008 (not in this subset)
+Ownership/regions as language features, scoped tasks, and cancellation remain deferred (`docs/ADR_STAGE4_DEFER.md`).
