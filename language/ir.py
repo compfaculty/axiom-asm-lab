@@ -11,6 +11,7 @@ class Ty(Enum):
     U8 = 'u8'
     INDEX = 'index'  # usize-like index result
     UNIT = 'unit'
+    STR = 'str'
     ARR_U64 = 'arr_u64'
     ARR_U8 = 'arr_u8'
 
@@ -20,6 +21,7 @@ class Effect(Enum):
     READ = 'read'  # reads borrowed array input
     WRITE = 'write'  # unsupported in v1 interpreter
     ALLOC = 'alloc'  # allocates owned output buffer
+    IO = 'io'  # explicit platform I/O (print)
     UNSAFE_IO = 'unsafe_io'  # unsupported
 
 
@@ -41,6 +43,7 @@ class OpInfo:
 OPS: Dict[str, OpInfo] = {
     'const_u64': OpInfo('const_u64', Ty.U64, frozenset({Effect.PURE}), Ownership.OWNED),
     'const_u8': OpInfo('const_u8', Ty.U8, frozenset({Effect.PURE}), Ownership.OWNED),
+    'const_str': OpInfo('const_str', Ty.STR, frozenset({Effect.PURE}), Ownership.OWNED),
     'array_u64': OpInfo('array_u64', Ty.ARR_U64, frozenset({Effect.ALLOC}), Ownership.OWNED),
     'array_u8': OpInfo('array_u8', Ty.ARR_U8, frozenset({Effect.ALLOC}), Ownership.OWNED),
     'reduce_sum_u64_wrap': OpInfo(
@@ -52,11 +55,19 @@ OPS: Dict[str, OpInfo] = {
         'map_filter_even_shr1_u64', Ty.ARR_U64,
         frozenset({Effect.READ, Effect.ALLOC}), Ownership.OWNED,
         wrapping='u64_mod_2_64'),
+    'print_str': OpInfo(
+        'print_str', Ty.UNIT, frozenset({Effect.IO}), Ownership.BORROWED),
     # Unsupported placeholders for rejection tests:
     'store_global_u64': OpInfo(
         'store_global_u64', Ty.UNIT, frozenset({Effect.WRITE, Effect.UNSAFE_IO}),
         Ownership.MOVED),
 }
+
+
+@dataclass(frozen=True)
+class StrLit:
+    """Decoded string literal (distinct from variable name strings)."""
+    value: str
 
 
 @dataclass
@@ -83,7 +94,7 @@ class IrError(ValueError):
     """Ill-typed or unsupported IR program."""
 
 
-SUPPORTED_EFFECTS = frozenset({Effect.PURE, Effect.READ, Effect.ALLOC})
+SUPPORTED_EFFECTS = frozenset({Effect.PURE, Effect.READ, Effect.ALLOC, Effect.IO})
 
 
 def typecheck(prog: Program) -> Program:
@@ -118,6 +129,9 @@ def _check_args(expr: Expr, info: OpInfo, env: Dict[str, Ty]) -> None:
     elif op == 'const_u8':
         if len(args) != 1 or not isinstance(args[0], int) or not 0 <= args[0] <= 255:
             raise IrError('const_u8 expects int 0..255')
+    elif op == 'const_str':
+        if len(args) != 1 or not isinstance(args[0], StrLit):
+            raise IrError('const_str expects one string literal')
     elif op == 'array_u64':
         if not isinstance(args, list) or not all(isinstance(x, int) for x in args):
             raise IrError('array_u64 expects int literals')
@@ -140,6 +154,16 @@ def _check_args(expr: Expr, info: OpInfo, env: Dict[str, Ty]) -> None:
     elif op == 'map_filter_even_shr1_u64':
         if len(args) != 1 or not isinstance(args[0], str) or env.get(args[0]) != Ty.ARR_U64:
             raise IrError('map_filter_even_shr1_u64 expects arr_u64 variable')
+    elif op == 'print_str':
+        if len(args) != 1:
+            raise IrError('print_str expects one str argument')
+        a0 = args[0]
+        if isinstance(a0, StrLit):
+            pass
+        elif isinstance(a0, str) and env.get(a0) == Ty.STR:
+            pass
+        else:
+            raise IrError('print_str expects str variable or string literal')
     elif op == 'store_global_u64':
         raise IrError('store_global_u64 unsupported in v1')
     else:

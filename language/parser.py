@@ -1,4 +1,4 @@
-"""Minimal surface syntax parser → typed IR (T012).
+"""Minimal surface syntax parser → typed IR (T012 / M007).
 
 Supported subset: language/SUBSET.md.
 """
@@ -7,7 +7,8 @@ from __future__ import annotations
 import re
 from typing import Any, List, Optional
 
-from .ir import Expr, IrError, Let, Program, Ty, typecheck
+from .ir import Expr, IrError, Let, Program, StrLit, Ty, typecheck
+from .strings import StringError, scan_string
 
 
 class ParseError(ValueError):
@@ -24,13 +25,14 @@ _RET_TY = {
     'arr_u64': Ty.ARR_U64,
     'arr_u8': Ty.ARR_U8,
     'unit': Ty.UNIT,
+    'str': Ty.STR,
 }
 
 
 class _Tok:
     __slots__ = ('kind', 'val', 'line')
 
-    def __init__(self, kind: str, val: str, line: int):
+    def __init__(self, kind: str, val: Any, line: int):
         self.kind = kind
         self.val = val
         self.line = line
@@ -41,12 +43,23 @@ def _tokenize(src: str) -> List[_Tok]:
     out: List[_Tok] = []
     for li, line in enumerate(lines, 1):
         if '#' in line:
-            line = line[: line.index('#')]
+            # Do not strip # inside strings: scan strings first.
+            pass
         i = 0
         while i < len(line):
             c = line[i]
             if c.isspace():
                 i += 1
+                continue
+            if c == '#':
+                break  # rest of line is comment (outside strings)
+            if c == '"':
+                try:
+                    decoded, nxt = scan_string(line, i)
+                except StringError as exc:
+                    raise ParseError(f'line {li}: {exc}') from exc
+                out.append(_Tok('STRING', decoded, li))
+                i = nxt
                 continue
             if c == '=':
                 out.append(_Tok('EQ', '=', li))
@@ -143,6 +156,9 @@ class _P:
         if t.kind == 'INT':
             self.take('INT')
             return _parse_int(t)
+        if t.kind == 'STRING':
+            self.take('STRING')
+            return StrLit(t.val)
         if t.kind == 'IDENT':
             self.take('IDENT')
             return t.val

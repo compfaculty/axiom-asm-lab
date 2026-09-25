@@ -572,8 +572,16 @@ def main():
                      help='JSON report path (must not already exist)')
     lang = sub.add_parser('lang-check')
     lang.add_argument('--source', type=Path, action='append', default=None,
-                      help='.ax source path (default: language/examples/*.ax)')
+                      help='.ax source path (default: kernel examples sum/find/map_filter)')
     lang.add_argument('--output', type=Path, default=None)
+    lb = sub.add_parser('lang-build', help='Build a standalone Mach-O from .ax (print programs)')
+    lb.add_argument('--source', type=Path, required=True)
+    lb.add_argument('--output', type=Path, required=True,
+                    help='Output executable path (must not already exist)')
+    lr = sub.add_parser('lang-run', help='Build and run a standalone .ax program')
+    lr.add_argument('--source', type=Path, required=True)
+    lr.add_argument('--keep', type=Path, default=None,
+                    help='Optional path to keep the built executable')
     ev = sub.add_parser('evaluate-proposal')
     ev.add_argument('--proposal', type=Path, default=None,
                     help='JSON proposal path (omit with --mock)')
@@ -831,7 +839,9 @@ def main():
             from language.native import check_source_equiv
             source_paths = args.source
             if not source_paths:
-                source_paths = sorted((ROOT / 'language' / 'examples').glob('*.ax'))
+                # Kernel template examples only; hello.ax is covered by lang-build.
+                ex = ROOT / 'language' / 'examples'
+                source_paths = [ex / n for n in ('sum.ax', 'find.ax', 'map_filter.ax')]
             results = []
             for path in source_paths:
                 path = Path(path)
@@ -857,6 +867,39 @@ def main():
             if not payload['all_ok']:
                 raise RuntimeError('lang-check failed')
             print('lang-check: PASS n=' + str(len(results)), flush=True)
+            return
+        if args.command == 'lang-build':
+            from language.standalone import StandaloneError, build_executable
+            out = args.output.resolve()
+            refuse_overwrite(out)
+            try:
+                build_executable(args.source.read_text(), out)
+            except StandaloneError as exc:
+                if out.is_file():
+                    out.unlink()
+                raise RuntimeError(f'lang-build failed: {exc}') from exc
+            print(f'lang-build: wrote {out}', flush=True)
+            return
+        if args.command == 'lang-run':
+            from language.standalone import StandaloneError, build_executable, run_executable
+            import tempfile as _tmp
+            src = args.source.read_text()
+            keep = args.keep.resolve() if args.keep else None
+            if keep is not None:
+                refuse_overwrite(keep)
+            with _tmp.TemporaryDirectory(prefix='axiom_lang_run_') as td:
+                exe = Path(keep) if keep else (Path(td) / 'prog')
+                try:
+                    build_executable(src, exe, work_dir=Path(td) if keep is None else None)
+                except StandaloneError as exc:
+                    if keep and keep.is_file():
+                        keep.unlink()
+                    raise RuntimeError(f'lang-run build failed: {exc}') from exc
+                result = run_executable(exe)
+            sys.stdout.buffer.write(result.stdout)
+            sys.stdout.buffer.flush()
+            if result.exit_code != 0:
+                raise RuntimeError(f'lang-run: exit {result.exit_code}')
             return
         if args.command == 'evaluate-proposal':
             from proposals import import_proposal, mock_propose, validate_proposal

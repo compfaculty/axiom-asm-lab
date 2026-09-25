@@ -1,0 +1,4 @@
+fn main() -> unit
+let s = const_str("Hello, world!\n")
+let u = print_str(s)
+return u

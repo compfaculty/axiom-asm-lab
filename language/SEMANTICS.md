@@ -11,16 +11,17 @@ Surface syntax and the supported native subset are in `language/SUBSET.md`.
 | `u8` | Unsigned 8-bit |
 | `index` | Result of search: index in `[0,n]` where `n` means not found |
 | `arr_u64` / `arr_u8` | Dense arrays; inputs are borrowed read-only unless stated |
-| `unit` | Side-effecting ops (unsupported in v1) |
+| `unit` | Side-effecting ops such as `print_str` |
+| `str` | UTF-8 string value (owned literal or binding) |
 
 ## Ownership assumptions
 - **Borrowed inputs**: `reduce_sum_u64_wrap`, `find_u8`, and the input side of
-  `map_filter_even_shr1_u64` must not mutate caller storage.
-- **Owned results**: `array_*` and map/filter outputs are owned by the callee result.
+  `map_filter_even_shr1_u64` must not mutate caller storage. `print_str` borrows a `str`.
+- **Owned results**: `array_*`, `const_str`, and map/filter outputs are owned by the callee result.
 - **Moved** ownership is rejected in v1.
 
 ## Effects
-Allowed: `pure`, `read`, `alloc`.  
+Allowed: `pure`, `read`, `alloc`, `io` (explicit; only `print_str`).  
 Rejected: `write`, `unsafe_io` (and any op declaring them), e.g. `store_global_u64`.
 
 ## Operations and wrapping
@@ -32,6 +33,13 @@ Least index `i` with `a[i]==needle`, else `len(a)`. Matches kernel `find_u8`.
 
 ### `map_filter_even_shr1_u64(arr_u64) -> arr_u64`
 Stable compact: keep even `x`, append `(x>>1) mod 2^64`. Matches `map_filter_u64`.
+
+### `const_str("...") -> str`
+Decoded string literal (UTF-8; see SUBSET.md escapes).
+
+### `print_str(str) -> unit`
+Writes the UTF-8 encoding of the string to stdout. Explicit `io` effect.
+Successful program termination yields process exit status 0.
 
 ## Examples
 
@@ -60,7 +68,17 @@ let b = map_filter_even_shr1_u64(a)
 return b   # == [1, 2]
 ```
 
+Hello:
+
+```text
+fn main() -> unit
+let s = const_str("Hello, world!\n")
+let u = print_str(s)
+return u
+```
+
 ## Invalid programs
 - Wrong argument types (e.g. reduce on `arr_u8`) → `IrError`
 - Unsupported effects / moved ownership → `IrError`
 - Unbound return name → `IrError`
+- Bad string escapes → `ParseError`

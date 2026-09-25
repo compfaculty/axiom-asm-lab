@@ -1,33 +1,52 @@
 """Reference interpreter for typed IR (oracle for lowering)."""
 from __future__ import annotations
 
-from typing import Any, Dict, List
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional
 
 from kernels import find_u8 as find_k
 from kernels import map_filter_u64 as mf_k
 from kernels import sum_u64 as sum_k
 
-from .ir import Effect, Expr, IrError, Program, Ty, typecheck
+from .ir import Expr, IrError, Program, StrLit, Ty, typecheck
 
 
 MASK = (1 << 64) - 1
 
 
+@dataclass
+class ExecResult:
+    """Result of executing a program, including I/O side effects."""
+    value: Any
+    stdout: bytes = b''
+    exit_code: int = 0
+
+
 def interpret(prog: Program) -> Any:
+    """Evaluate and return the program result value (kernel oracle path)."""
+    return execute(prog).value
+
+
+def execute(prog: Program) -> ExecResult:
+    """Evaluate with I/O capture. Successful termination yields exit_code 0."""
     prog = typecheck(prog)
     env: Dict[str, Any] = {}
+    chunks: List[bytes] = []
     for let in prog.lets:
-        env[let.name] = _eval(let.expr, env)
-    return env[prog.ret]
+        env[let.name] = _eval(let.expr, env, chunks)
+    return ExecResult(value=env[prog.ret], stdout=b''.join(chunks), exit_code=0)
 
 
-def _eval(expr: Expr, env: Dict[str, Any]) -> Any:
+def _eval(expr: Expr, env: Dict[str, Any], chunks: List[bytes]) -> Any:
     op = expr.op
     args = expr.args
     if op == 'const_u64':
         return int(args[0]) & MASK
     if op == 'const_u8':
         return int(args[0]) & 0xFF
+    if op == 'const_str':
+        assert isinstance(args[0], StrLit)
+        return args[0].value
     if op == 'array_u64':
         return [int(x) & MASK for x in args]
     if op == 'array_u8':
@@ -42,6 +61,15 @@ def _eval(expr: Expr, env: Dict[str, Any]) -> Any:
     if op == 'map_filter_even_shr1_u64':
         arr = env[args[0]]
         return mf_k.oracle(arr)
+    if op == 'print_str':
+        if isinstance(args[0], StrLit):
+            text = args[0].value
+        else:
+            text = env[args[0]]
+        if not isinstance(text, str):
+            raise IrError('print_str value is not str')
+        chunks.append(text.encode('utf-8'))
+        return None  # unit
     raise IrError(f'cannot evaluate op {op}')
 
 

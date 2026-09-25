@@ -161,3 +161,11 @@ Append subsequent entries with date, task IDs, changes, commands/results, eviden
 - Evidence: evidence/T013.md, T014.md, T015.md. Status: T013–T015 done; current_milestone=M007.
 - Next task: T016 string literals.
 - Next command: implement Ty.STR / const_str parsing and escape semantics.
+
+## 2026-09-25 — M007 first standalone Axiom executable
+- Host: macOS 26.6.2 arm64. T016 strings; T017 print/io/entry; T018 lang-build/lang-run + hello.ax.
+- Commands: unittest 154 OK; lang-check 0; lang-build build/hello 0; ./build/hello exits 0 with exact Hello, world!\\n; runs with PATH=/usr/bin:/bin.
+- Evidence: evidence/T016.md, T017.md, T018.md. Status: T016–T018 done; current_milestone=M007.
+- Stage 4 / M008 remains deferred.
+- Next: optional catalog expansion or M008 design ADR only when authorized.
+- Next command: `python3 scripts/check_project.py`
