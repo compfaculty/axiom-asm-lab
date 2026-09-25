@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import ctypes
 import json
+import os
+import signal
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Sequence
 
 from .interpreter import interpret
 from .ir import Program
@@ -15,20 +17,61 @@ from .lower import KernelKind, Lowered, lower
 
 
 MASK = (1 << 64) - 1
+DEFAULT_NATIVE_TIMEOUT_SEC = 30.0
 
 
-def _compile_shared(asm: Path, out: Path) -> None:
-    subprocess.run(
+def _killpg(child: subprocess.Popen) -> None:
+    try:
+        os.killpg(child.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def run_with_timeout(
+        cmd: Sequence[str],
+        *,
+        timeout: float = DEFAULT_NATIVE_TIMEOUT_SEC,
+        cwd: Optional[str] = None,
+) -> subprocess.CompletedProcess:
+    """Run a subprocess in its own session; kill the process group on timeout."""
+    if timeout <= 0:
+        raise subprocess.TimeoutExpired(list(cmd), timeout)
+    child = subprocess.Popen(
+        list(cmd),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        cwd=cwd,
+        start_new_session=True,
+    )
+    try:
+        stdout, stderr = child.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _killpg(child)
+        stdout, stderr = child.communicate()
+        raise TimeoutError(
+            f'native subprocess timed out after {timeout}s: {cmd!r}'
+        ) from None
+    return subprocess.CompletedProcess(list(cmd), child.returncode, stdout, stderr)
+
+
+def _compile_shared(asm: Path, out: Path,
+                    timeout: float = DEFAULT_NATIVE_TIMEOUT_SEC) -> None:
+    proc = run_with_timeout(
         ['clang', '-O0', '-shared', '-fPIC', str(asm), '-o', str(out)],
-        check=True, capture_output=True, text=True)
+        timeout=timeout)
+    if proc.returncode != 0:
+        raise RuntimeError(
+            'clang shared compile failed: '
+            + (proc.stderr or proc.stdout or str(proc.returncode)))
 
 
-def run_native(prog: Program) -> Any:
+def run_native(prog: Program, *, timeout: float = DEFAULT_NATIVE_TIMEOUT_SEC) -> Any:
     """Execute the lowered template natively; return Python value matching interpret()."""
     lowered = lower(prog)
     with tempfile.TemporaryDirectory() as tmp:
         lib_path = Path(tmp) / 'libkern.dylib'
-        _compile_shared(lowered.template, lib_path)
+        _compile_shared(lowered.template, lib_path, timeout=timeout)
         lib = ctypes.CDLL(str(lib_path))
         if lowered.kind == KernelKind.SUM_U64:
             return _call_sum(lib, lowered)
@@ -86,19 +129,21 @@ def _call_map_filter(lib: ctypes.CDLL, lowered: Lowered) -> List[int]:
     return [int(out_buf[i]) for i in range(n)]
 
 
-def check_source_equiv(source: str, *, isolate: bool = True) -> Dict[str, Any]:
+def check_source_equiv(source: str, *, isolate: bool = True,
+                       timeout: float = DEFAULT_NATIVE_TIMEOUT_SEC) -> Dict[str, Any]:
     """Parse source, compare interpreter vs native; used by tests and lab CLI.
 
     When isolate=True (default), native execution runs in a child Python process so a
-    crashing template cannot corrupt the controller address space.
+    crashing template cannot corrupt the controller address space. The child is
+    killed (process group) if it exceeds ``timeout`` seconds.
     """
     from .parser import parse
     prog = parse(source)
     want = interpret(prog)
     if isolate:
-        got = _native_in_child(source)
+        got = _native_in_child(source, timeout=timeout)
     else:
-        got = run_native(prog)
+        got = run_native(prog, timeout=timeout)
     kind = lower(prog).kind.value
     return {
         'ok': got == want,
@@ -108,10 +153,11 @@ def check_source_equiv(source: str, *, isolate: bool = True) -> Dict[str, Any]:
         'interpreter': want,
         'native': got,
         'isolated': isolate,
+        'timeout_sec': timeout,
     }
 
 
-def _native_in_child(source: str) -> Any:
+def _native_in_child(source: str, *, timeout: float = DEFAULT_NATIVE_TIMEOUT_SEC) -> Any:
     """Child-process native runner; keeps ctypes load out of the controller process."""
     with tempfile.TemporaryDirectory() as tmp:
         src_path = Path(tmp) / 'prog.ax'
@@ -129,9 +175,12 @@ def _native_in_child(source: str) -> Any:
             'Path(sys.argv[3]).write_text(json.dumps(got) + "\\n")\n'
         )
         root = str(Path(__file__).resolve().parents[1])
-        proc = subprocess.run(
-            [sys.executable, str(helper), root, str(src_path), str(out_path)],
-            capture_output=True, text=True)
+        try:
+            proc = run_with_timeout(
+                [sys.executable, str(helper), root, str(src_path), str(out_path)],
+                timeout=timeout)
+        except TimeoutError as exc:
+            raise RuntimeError(str(exc)) from exc
         if proc.returncode != 0:
             raise RuntimeError(
                 'isolated native runner failed: '
@@ -139,7 +188,8 @@ def _native_in_child(source: str) -> Any:
         return json.loads(out_path.read_text())
 
 
-def disassemble_template(kind: KernelKind) -> str:
+def disassemble_template(kind: KernelKind,
+                         timeout: float = DEFAULT_NATIVE_TIMEOUT_SEC) -> str:
     from kernels.descriptors import get_descriptor
     from .lower import _TEMPLATES
     desc = get_descriptor(kind.value)
@@ -148,9 +198,11 @@ def disassemble_template(kind: KernelKind) -> str:
         template, _ = _TEMPLATES[kind]
     with tempfile.TemporaryDirectory() as tmp:
         obj = Path(tmp) / 't.o'
-        subprocess.run(
-            ['clang', '-c', str(template), '-o', str(obj)],
-            check=True, capture_output=True, text=True)
-        return subprocess.run(
-            ['otool', '-tV', str(obj)],
-            check=True, capture_output=True, text=True).stdout
+        proc = run_with_timeout(
+            ['clang', '-c', str(template), '-o', str(obj)], timeout=timeout)
+        if proc.returncode != 0:
+            raise RuntimeError(proc.stderr or 'clang -c failed')
+        proc2 = run_with_timeout(['otool', '-tV', str(obj)], timeout=timeout)
+        if proc2.returncode != 0:
+            raise RuntimeError(proc2.stderr or 'otool failed')
+        return proc2.stdout

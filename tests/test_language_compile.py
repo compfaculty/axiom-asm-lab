@@ -1,7 +1,9 @@
 import sys
 import platform
 import shutil
+import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -84,6 +86,43 @@ class LowerNativeTests(unittest.TestCase):
         self.assertTrue((td / 'sum_u64.s').is_file())
         self.assertTrue((td / 'find_u8.s').is_file())
         self.assertTrue((td / 'map_filter_u64.s').is_file())
+
+
+class NativeTimeoutTests(unittest.TestCase):
+    def test_hanging_python_child_times_out(self):
+        from language.native import run_with_timeout
+        with self.assertRaises(TimeoutError):
+            run_with_timeout(
+                [sys.executable, '-c', 'import time; time.sleep(60)'],
+                timeout=0.4)
+
+    @unittest.skipUnless(
+        sys.platform == 'darwin' and platform.machine() == 'arm64' and shutil.which('clang'),
+        'requires macOS arm64 and clang')
+    def test_hanging_template_times_out(self):
+        """Compile hang_u64.s and invoke it; runner must kill the hang within timeout."""
+        from language.native import run_with_timeout
+        hang = ROOT / 'language' / 'templates' / 'hang_u64.s'
+        self.assertTrue(hang.is_file())
+        with tempfile.TemporaryDirectory() as tmp:
+            helper = Path(tmp) / 'runner.py'
+            helper.write_text(
+                'import ctypes, sys, tempfile\n'
+                'from pathlib import Path\n'
+                'sys.path.insert(0, sys.argv[1])\n'
+                'from language.native import _compile_shared, _call_sum\n'
+                'from language.lower import Lowered, KernelKind\n'
+                'hang = Path(sys.argv[2])\n'
+                'lib_path = Path(tempfile.mkdtemp()) / "hang.dylib"\n'
+                '_compile_shared(hang, lib_path)\n'
+                'lib = ctypes.CDLL(str(lib_path))\n'
+                'lowered = Lowered(KernelKind.SUM_U64, hang, "sum_array", [1, 2, 3])\n'
+                '_call_sum(lib, lowered)\n'
+            )
+            with self.assertRaises(TimeoutError):
+                run_with_timeout(
+                    [sys.executable, str(helper), str(ROOT), str(hang)],
+                    timeout=0.5)
 
 
 if __name__ == '__main__':
