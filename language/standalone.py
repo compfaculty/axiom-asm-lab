@@ -6,11 +6,11 @@ import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Tuple
 
 from .interpreter import ExecResult, execute
 from .ir import Program, StrLit, Ty, typecheck
-from .parser import ParseError, parse
+from .parser import parse
 from .strings import utf8_bytes
 
 
@@ -50,89 +50,82 @@ def classify_standalone(prog: Program) -> StandaloneProgram:
 
 
 def emit_standalone_asm(message: bytes, dest: Path) -> None:
-    """Emit macOS arm64 assembly: write(1, msg, len); return 0 from _main."""
+    """Emit a macOS arm64 executable that writes the complete UTF-8 message."""
     n = len(message)
     if n == 0:
         data = "    /* empty message */\n"
     else:
         byte_list = ', '.join(str(b) for b in message)
         data = f"    .byte {byte_list}\n"
-    # Preserve FP/LR around bl _write (AAPCS64 / macOS arm64 ABI).
+    # Callee-saved x19/x20 preserve the remaining buffer and length across _write.
     asm = f"""\
     .section __TEXT,__text,regular,pure_instructions
     .globl _main
     .p2align 2
 _main:
-    stp x29, x30, [sp, #-16]!
+    stp x29, x30, [sp, #-32]!
     mov x29, sp
+    stp x19, x20, [sp, #16]
+    adrp x19, message@PAGE
+    add x19, x19, message@PAGEOFF
+    ldr x20, [x19], #8
+    cbz x20, Lsuccess
+Lwrite:
     mov x0, #1
-    adrp x1, msg@PAGE
-    add x1, x1, msg@PAGEOFF
-    mov x2, #{n}
+    mov x1, x19
+    mov x2, x20
     bl _write
+    cmp x0, #0
+    b.le Lerror
+    add x19, x19, x0
+    subs x20, x20, x0
+    b.ne Lwrite
+Lsuccess:
     mov w0, #0
-    ldp x29, x30, [sp], #16
+    b Lreturn
+Lerror:
+    mov w0, #1
+Lreturn:
+    ldp x19, x20, [sp, #16]
+    ldp x29, x30, [sp], #32
     ret
 
     .section __TEXT,__const
-    .p2align 0
-msg:
+    .p2align 3
+message:
+    .quad {n}
 {data}"""
     dest.write_text(asm)
 
 
-def build_executable(source: str, output: Path, *, work_dir: Optional[Path] = None) -> Path:
-    """Parse, typecheck, emit asm, link with clang. On failure, no executable remains."""
+def build_executable(source: str, output: Path) -> Path:
+    """Build a standalone program without replacing an existing destination."""
     output = Path(output)
     try:
-        prog = parse(source)
-        standalone = classify_standalone(prog)
-    except (ParseError, StandaloneError, ValueError) as exc:
-        if output.is_file():
-            output.unlink()
+        standalone = classify_standalone(parse(source))
+    except ValueError as exc:
         raise StandaloneError(str(exc)) from exc
 
-    own_tmp = work_dir is None
-    tmp = Path(work_dir) if work_dir else Path(tempfile.mkdtemp(prefix='axiom_lang_'))
-    try:
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.axiom-lang-', dir=output.parent) as scratch:
+        tmp = Path(scratch)
         asm_path = tmp / 'prog.s'
         emit_standalone_asm(standalone.message, asm_path)
-        output.parent.mkdir(parents=True, exist_ok=True)
-        # Refuse to leave a partial binary: write to temp then rename.
         tmp_out = tmp / 'a.out'
-        if tmp_out.exists():
-            tmp_out.unlink()
         cmd = [
             'clang', '-arch', 'arm64', '-O0',
             str(asm_path), '-o', str(tmp_out),
         ]
         proc = subprocess.run(cmd, capture_output=True, text=True)
         if proc.returncode != 0:
-            if output.is_file():
-                output.unlink()
             raise StandaloneError(
                 'link failed: ' + (proc.stderr or proc.stdout or str(proc.returncode)))
-        # Atomic replace into destination.
-        if output.exists():
-            output.unlink()
-        os.replace(tmp_out, output)
-        return output
-    except StandaloneError:
-        if output.is_file():
-            output.unlink()
-        raise
-    finally:
-        if own_tmp:
-            # Best-effort cleanup of work dir contents.
-            for p in tmp.glob('*'):
-                try:
-                    p.unlink()
-                except OSError:
-                    pass
-            try:
-                tmp.rmdir()
-            except OSError:
-                pass
+        # Publish atomically on the destination filesystem, including when builds race.
+        try:
+            os.link(tmp_out, output)
+        except FileExistsError as exc:
+            raise StandaloneError(f'refusing to overwrite {output}') from exc
+    return output
 
 
 def run_executable(exe: Path, *, timeout: float = 10.0) -> ExecResult:
@@ -150,6 +143,6 @@ def build_and_run(source: str, *, timeout: float = 10.0) -> Tuple[ExecResult, Ex
     interp = execute(parse(source))
     with tempfile.TemporaryDirectory() as tmp:
         exe = Path(tmp) / 'prog'
-        build_executable(source, exe, work_dir=Path(tmp))
+        build_executable(source, exe)
         native = run_executable(exe, timeout=timeout)
     return interp, native

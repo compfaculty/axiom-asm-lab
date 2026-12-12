@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -64,10 +65,60 @@ class PrintIoTests(unittest.TestCase):
         self.assertEqual(result.stdout, b'hi\n')
 
 
+class StandaloneBuildTests(unittest.TestCase):
+    def test_invalid_program_preserves_existing_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / 'hello'
+            out.write_bytes(b'previous build')
+            with self.assertRaises(StandaloneError):
+                build_executable('let x = const_u64(1)\nreturn x\n', out)
+            self.assertEqual(out.read_bytes(), b'previous build')
+
+    def test_link_failure_preserves_output_created_during_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / 'hello'
+
+            def fail_link(cmd, **kwargs):
+                Path(cmd[-1]).write_bytes(b'partial executable')
+                out.write_bytes(b'other build')
+                return subprocess.CompletedProcess(cmd, 1, '', 'link error')
+
+            with patch('language.standalone.subprocess.run', side_effect=fail_link):
+                with self.assertRaisesRegex(StandaloneError, 'link error'):
+                    build_executable('let u = print_str("hi")\nreturn u\n', out)
+            self.assertEqual(out.read_bytes(), b'other build')
+            self.assertEqual(list(Path(tmp).iterdir()), [out])
+
+
 @unittest.skipUnless(
     sys.platform == 'darwin' and platform.machine() == 'arm64' and shutil.which('clang'),
     'requires macOS arm64 and clang')
 class StandaloneHelloTests(unittest.TestCase):
+    def test_build_preserves_existing_output(self):
+        src = (EXAMPLES / 'hello.ax').read_text()
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / 'hello'
+            out.write_bytes(b'previous build')
+            with self.assertRaisesRegex(StandaloneError, 'refusing to overwrite'):
+                build_executable(src, out)
+            self.assertEqual(out.read_bytes(), b'previous build')
+            self.assertEqual(list(Path(tmp).iterdir()), [out])
+
+    def test_native_print_matches_interpreter_for_empty_and_long_utf8(self):
+        for message in ('', 'é' * 32769):
+            with self.subTest(utf8_length=len(message.encode('utf-8'))):
+                interp, native = build_and_run(f'let u = print_str("{message}")\nreturn u\n')
+                self.assertEqual(native.stdout, interp.stdout)
+                self.assertEqual(native.exit_code, 0)
+
+    def test_native_print_reports_output_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / 'hello'
+            build_executable((EXAMPLES / 'hello.ax').read_text(), out)
+            with (EXAMPLES / 'hello.ax').open('rb') as read_only:
+                result = subprocess.run([str(out)], stdout=read_only, timeout=10)
+            self.assertEqual(result.returncode, 1)
+
     def test_hello_build_run(self):
         src = (EXAMPLES / 'hello.ax').read_text()
         interp, native = build_and_run(src)

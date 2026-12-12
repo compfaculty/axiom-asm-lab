@@ -21,8 +21,8 @@ Surface syntax and the supported native subset are in `language/SUBSET.md`.
 - **Moved** ownership is rejected in v1.
 
 ## Effects
-Allowed: `pure`, `read`, `alloc`, `io` (explicit; only `print_str`).  
-Rejected: `write`, `unsafe_io` (and any op declaring them), e.g. `store_global_u64`.
+The supported effects are `pure`, `read`, `alloc`, and explicit `io` on `print_str`.
+The type checker rejects `write`, `unsafe_io`, and operations that declare those effects, such as `store_global_u64`.
 
 ## Operations and wrapping
 ### `reduce_sum_u64_wrap(arr_u64) -> u64`

@@ -36,12 +36,12 @@ return x
 | `print_str` | `unit` | explicit `io` effect; writes UTF-8 to stdout |
 
 ## Effects
-Allowed: `pure`, `read`, `alloc`, `io` (only on `print_str`).  
-Rejected: `write`, `unsafe_io` (e.g. `store_global_u64`).
+The supported effects are `pure`, `read`, `alloc`, and `io` on `print_str`.
+The type checker rejects `write` and `unsafe_io`, including operations such as `store_global_u64`.
 
 ## Program entry / exit (standalone)
 - Entry is `_main` (C ABI) for linked executables.
-- Successful programs return exit status **0**.
+- Standalone programs return exit status **0** after writing the full message, or **1** if the write fails.
 - `print_str` writes to file descriptor 1 via libc `_write`.
 
 ## Rejected

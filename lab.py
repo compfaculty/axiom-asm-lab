@@ -870,30 +870,26 @@ def main():
             return
         if args.command == 'lang-build':
             from language.standalone import StandaloneError, build_executable
-            out = args.output.resolve()
+            out = args.output.absolute()
             refuse_overwrite(out)
             try:
-                build_executable(args.source.read_text(), out)
+                build_executable(args.source.read_text(encoding='utf-8'), out)
             except StandaloneError as exc:
-                if out.is_file():
-                    out.unlink()
                 raise RuntimeError(f'lang-build failed: {exc}') from exc
             print(f'lang-build: wrote {out}', flush=True)
             return
         if args.command == 'lang-run':
             from language.standalone import StandaloneError, build_executable, run_executable
             import tempfile as _tmp
-            src = args.source.read_text()
-            keep = args.keep.resolve() if args.keep else None
+            src = args.source.read_text(encoding='utf-8')
+            keep = args.keep.absolute() if args.keep else None
             if keep is not None:
                 refuse_overwrite(keep)
             with _tmp.TemporaryDirectory(prefix='axiom_lang_run_') as td:
                 exe = Path(keep) if keep else (Path(td) / 'prog')
                 try:
-                    build_executable(src, exe, work_dir=Path(td) if keep is None else None)
+                    build_executable(src, exe)
                 except StandaloneError as exc:
-                    if keep and keep.is_file():
-                        keep.unlink()
                     raise RuntimeError(f'lang-run build failed: {exc}') from exc
                 result = run_executable(exe)
             sys.stdout.buffer.write(result.stdout)
