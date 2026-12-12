@@ -12,13 +12,17 @@
 
 ## Current commands
 `python3 scripts/check_project.py` checks the project packet and completion bookkeeping.
-`python3 -m unittest discover -s tests -v` runs portable tests.
+`python3 -m unittest discover -s tests -v` runs portable tests and the native integration tests supported by the current host.
 `python3 lab.py doctor` checks supported host.
-`python3 lab.py verify` compiles and verifies built-ins (oracle + centered guard/RO/ABI probe).
+`python3 lab.py verify` compiles and verifies the sum built-ins against the oracle and guard-page, read-only input, and ABI probes.
 `python3 lab.py fault-matrix` runs child-process fault fixtures and classifies outcomes.
-`python3 -m unittest tests.test_language_ir -v` checks IR typechecking and interpreter-vs-oracle equivalence.
-`python3 -m unittest tests.test_language_compile -v` checks parser rejections and native template equivalence.
+`python3 -m unittest discover -s tests -p test_language_ir.py -v` checks IR typechecking and interpreter-vs-oracle equivalence.
+`python3 -m unittest discover -s tests -p test_language_compile.py -v` checks parser rejections and native template equivalence.
+`python3 lab.py kernel-eval` smoke-evaluates the kernel portfolio and checks that negative candidates are rejected before timing.
 `python3 lab.py lang-check` compiles example sources and diffs native vs interpreter.
+`python3 lab.py lang-run --source language/examples/hello.ax` builds and prints from a standalone executable.
+
+[GitHub Actions](../.github/workflows/ci.yml) runs the portable suite on Linux with the minimum Python version and the native suite on macOS arm64. The native job also runs doctor, sum verification, the fault matrix, kernel evaluation, and language equivalence. Use dedicated local sessions for benchmark promotion evidence.
 
 New gates must be exposed through documented commands as they are implemented; do not document a future command as currently working.
 

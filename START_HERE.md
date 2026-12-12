@@ -1,10 +1,10 @@
-# Open this folder in Cursor
+# Axiom development quickstart
 
 **Current status:** M007 complete (first standalone Axiom executable: T016–T018). Review follow-up T013–T015 done. Stage 4 ownership/concurrency remains deferred as **M008** — see [docs/ADR_STAGE4_DEFER.md](docs/ADR_STAGE4_DEFER.md). Follow [docs/NEXT_CURSOR_PLAN.md](docs/NEXT_CURSOR_PLAN.md) for deferred work only.
 
-Extract the ZIP, then use **Open Folder** on `axiom-asm-lab` (the directory containing this file). The folder includes `.cursor/rules/axiom.mdc`, root `AGENTS.md`, source code, specs, a task ledger, and completion criteria.
+Open the `axiom-asm-lab` checkout in your editor. The folder includes `.cursor/rules/axiom.mdc`, root `AGENTS.md`, source code, specs, a task ledger, and completion criteria.
 
-Paste this into Cursor Agent:
+For an implementation agent, use this kickoff prompt.
 
 > Read AGENTS.md and START_HERE.md, then the project specification, implementation plan, acceptance criteria, and project/status.json. Implement the first unblocked pending task if any; otherwise follow NEXT_CURSOR_PLAN deferred guidance. Do not begin Stage 4 / M008 without a dedicated plan. Do not label unexecuted native tests as passed. Preserve historical evidence.
 

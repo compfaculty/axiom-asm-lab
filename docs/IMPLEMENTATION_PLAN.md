@@ -190,6 +190,16 @@ Acceptance: Compiled hello prints exactly `Hello, world!\n` and exits 0; binary 
 
 Evidence: `evidence/T018.md`.
 
+## T019 — Prepare the M007 GitHub update
+
+Milestone: M007 maintenance. Dependencies: T018.
+
+Implementation: Refresh the public quickstart and development checks, add portable and Apple Silicon CI, protect standalone output publication from failed or concurrent builds, and report standalone output errors.
+
+Acceptance: The current quickstart works from a clean source tree. Existing outputs survive failed builds and collisions. Empty and long UTF-8 output match the interpreter on macOS arm64. Record local gates and the state of hosted CI.
+
+Evidence: `evidence/T019.md`.
+
 ## Deferred work (M008+)
 
 Stage 4 ownership, regions, scoped tasks, and cancellation are **M008** and remain deferred (`docs/ADR_STAGE4_DEFER.md`). Online adapters, Rust baselines, GPU support, networking runtime, and a custom assembler require separate tasks after their prerequisites. Do not claim these delivered by the hello executable or the three-template subset.

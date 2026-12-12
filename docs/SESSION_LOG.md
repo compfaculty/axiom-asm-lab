@@ -144,8 +144,6 @@ Append subsequent entries with date, task IDs, changes, commands/results, eviden
 - Next: M007 only after ADR implementation plan; optional expand find/map search catalogs.
 - Next command: `python3 scripts/check_project.py`
 
-
-
 ## 2026-09-26 — Plan reconciliation (docs only)
 - Reconciled NEXT_CURSOR_PLAN, IMPLEMENTATION_PLAN, ACCEPTANCE, START_HERE, status.json, ADR_STAGE4_DEFER, MILESTONES, SUBSET.
 - Sequence: T013–T015 review follow-up → native validation → M007 standalone executable (T016–T018).
@@ -169,3 +167,10 @@ Append subsequent entries with date, task IDs, changes, commands/results, eviden
 - Stage 4 / M008 remains deferred.
 - Next: optional catalog expansion or M008 design ADR only when authorized.
 - Next command: `python3 scripts/check_project.py`
+
+## 2026-12-12 — T019 GitHub preparation
+
+- Refreshed the public quickstart and workflow guidance. Added Linux and macOS arm64 CI. Fixed standalone output preservation and native print handling.
+- Fresh source tree on macOS 26.7.3 arm64 passed bookkeeping, all 159 tests, doctor, sum verification, all seven fault cases, kernel evaluation, language equivalence, the exact standalone hello check, and offline search/resume. Each command exited 0. [Commands, report paths, and hashes](../evidence/T019.md).
+- T019 is done. M008 remains deferred. The first hosted workflow run and any open-source license choice remain pending.
+- Run `git status --short --untracked-files=all` to review the release working tree.

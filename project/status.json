@@ -199,6 +199,16 @@
       "state": "done",
       "evidence": "evidence/T018.md",
       "blocker": null
+    },
+    {
+      "id": "T019",
+      "milestone": "M007",
+      "depends_on": [
+        "T018"
+      ],
+      "state": "done",
+      "evidence": "evidence/T019.md",
+      "blocker": null
     }
   ]
 }
